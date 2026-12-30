@@ -49,8 +49,26 @@ public class BootActivity extends Activity implements Application.ActivityLifecy
   Touch h=new Touch(a,original);
   w.setCallback((Window.Callback)Proxy.newProxyInstance(getClassLoader(),new Class[]{Window.Callback.class},h));
   TextView opt=new TextView(a);opt.setText("操作");opt.setTextSize(12);opt.setTextColor(Color.WHITE);opt.setGravity(Gravity.CENTER);opt.setBackgroundColor(0x66000000);
-  int d=(int)(42*a.getResources().getDisplayMetrics().density);
-  a.addContentView(opt,new FrameLayout.LayoutParams(d,d,Gravity.LEFT|Gravity.TOP));
+  float density=a.getResources().getDisplayMetrics().density;
+  int d=Math.round(48*density),pad=Math.round(24*density);
+  FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(d,d,Gravity.LEFT|Gravity.TOP);
+  lp.setMargins(pad,pad,0,0);
+  a.addContentView(opt,lp);
+  h.options=opt;
+  opt.setOnApplyWindowInsetsListener((view,insets)->{
+   int left=insets.getSystemWindowInsetLeft(),top=insets.getSystemWindowInsetTop();
+   if(Build.VERSION.SDK_INT>=28&&insets.getDisplayCutout()!=null){
+    left=Math.max(left,insets.getDisplayCutout().getSafeInsetLeft());
+    top=Math.max(top,insets.getDisplayCutout().getSafeInsetTop());
+   }
+   // Keep the full target clear of the title screen's small '+' control.
+   int safeLeft=Math.max(pad,left+Math.round(4*density));
+   if(lp.leftMargin!=safeLeft||lp.topMargin!=top+pad){
+    lp.setMargins(safeLeft,top+pad,0,0);view.setLayoutParams(lp);
+   }
+   return insets;
+  });
+  opt.requestApplyInsets();
   opt.setOnClickListener(v->new AlertDialog.Builder(a).setTitle("操作模式").setSingleChoiceItems(new String[]{"触屏优化 · 人物区推进 / 直接拖动","原版 · 保留原始点击与拖动"},h.enabled()?0:1,(dialog,k)->{h.p.edit().putBoolean("optimized",k==0).apply();dialog.dismiss();}).setNegativeButton("返回",null).show());
  }
  public void onActivityCreated(Activity a,Bundle b){}
@@ -62,6 +80,8 @@ public class BootActivity extends Activity implements Application.ActivityLifecy
  static class Touch implements InvocationHandler{
   final Activity a;final Window.Callback cb;final SharedPreferences p;
   final Handler ui=new Handler(Looper.getMainLooper());
+  View options;
+  boolean optionGesture;
   SurfaceView s; Bitmap frame; long stamp;boolean pending,held,drag;float x,y,lastX,lastY;long start;
   Touch(Activity a,Window.Callback cb){this.a=a;this.cb=cb;p=a.getSharedPreferences("controls",0);ui.post(this::sample);}
   boolean enabled(){return p.getBoolean("optimized",true);}
@@ -76,9 +96,63 @@ public class BootActivity extends Activity implements Application.ActivityLifecy
   }
   int c(int x,int y){return frame.getPixel(x,y);}
   int light(int x,int y){int v=c(x,y);return Math.min(Color.red(v),Math.min(Color.green(v),Color.blue(v)));}
+  // Pinned porthub-7 DEX: GameActivity.runner -> inputChannel.trySend.
+  // Use the render queue for both MousePosition and Key, never the JNI thread.
+  Object queue,down,up;
+  Method offer;
+  Constructor<?> cursor;
+  boolean failed,pressed,tracking,cancelled;
+  float ox,oy;
+  boolean moveCursor(float u,float v){
+   if(failed)return false;
+   try{
+    if(queue==null){
+     Field z=a.getClass().getDeclaredField("z");z.setAccessible(true);
+     Object runner=z.get(a);if(runner==null)return false;
+     Field n=runner.getClass().getDeclaredField("n");n.setAccessible(true);
+     Object target=n.get(runner);
+     offer=target.getClass().getDeclaredMethod("x",Object.class);offer.setAccessible(true);
+     cursor=Class.forName("ak").getDeclaredConstructor(float.class,float.class);
+     cursor.setAccessible(true);
+     Constructor<?> key=Class.forName("yj").getDeclaredConstructor(int.class,boolean.class);
+     key.setAccessible(true);
+     down=key.newInstance(32,true);up=key.newInstance(32,false);
+     if(!cursor.newInstance(0f,0f).toString().startsWith("MousePosition(")||
+        !down.toString().startsWith("Key(code=32,"))throw new IllegalStateException("Input type mismatch");
+     queue=target;
+    }
+    int[] loc=new int[2];s.getLocationInWindow(loc);
+    offer.invoke(queue,cursor.newInstance((u-loc[0])/s.getWidth(),(v-loc[1])/s.getHeight()));
+    return true;
+   }catch(Exception ex){failed=true;android.util.Log.e("VAInput","Input unavailable",ex);return false;}
+  }
+  final Runnable release=this::releaseKey;
+  void releaseKey(){
+   ui.removeCallbacks(release);
+   if(!pressed)return;
+   try{offer.invoke(queue,up);}catch(Exception ex){android.util.Log.e("VAInput","Release failed",ex);}
+   pressed=false;
+  }
+  void advance(){
+   releaseKey();
+   try{offer.invoke(queue,down);pressed=true;ui.postDelayed(release,65);}
+   catch(Exception ex){android.util.Log.e("VAInput","Space failed",ex);}
+  }
   boolean dialogue(){
-   int white=0;for(int i=382;i<=391;i++)for(int j=257;j<=264;j++)if(light(i,j)>165)white++;
-   return white>=5 && light(100,30)<150 && light(300,30)<150 && light(310,252)<75 && light(330,220)<75 && light(370,252)<75;
+   // Require the bar logo and dark dialogue panel. Text remains visible
+   // while the continue arrow blinks. Exclude the open recipe book.
+   int dark=0,ink=0,arrow=0,guide=0,logo=0;
+   for(int i=70;i<390;i+=3)for(int j=219;j<267;j+=2){
+    int l=light(i,j);
+    if(l<55)dark++;else if(l>130&&i<365&&j<251)ink++;
+    if(i>=382&&j>=257&&l>160)arrow++;
+   }
+   for(int i=76;i<320;i+=6)if(light(i,30)>180)guide++;
+   if(guide>14||dark<2050)return false;
+   for(int i=402;i<546;i+=2)for(int j=24;j<65;j+=2){
+    int rgb=c(i,j);if(Color.red(rgb)>160&&Color.green(rgb)<100)logo++;
+   }
+   return logo>35&&(ink>=6||arrow>=2);
   }
   void send(int action,float u,float v){
    long now=SystemClock.uptimeMillis();if(action==0)start=now;
@@ -88,11 +162,29 @@ public class BootActivity extends Activity implements Application.ActivityLifecy
   void begin(){if(!drag||held)return;held=true;send(0,x,y);}
   boolean touch(MotionEvent e){
    int k=e.getActionMasked();float u=e.getX(),v=e.getY();
+   if(k==0){
+    int[] pos=new int[2];options.getLocationInWindow(pos);
+    optionGesture=u>=pos[0]&&u<pos[0]+options.getWidth()&&v>=pos[1]&&v<pos[1]+options.getHeight();
+   }
+   if(optionGesture){
+    if(k==1||k==3)optionGesture=false;
+    return cb.dispatchTouchEvent(e);
+   }
+   if(k==0)tracking=false;
+   if(tracking){
+    if(e.getPointerCount()>1||Math.hypot(u-ox,v-oy)>16*a.getResources().getDisplayMetrics().density)cancelled=true;
+    if(k==1||k==2)moveCursor(u,v);
+    if(k==1||k==3){
+     tracking=false;
+     if(k==1&&!cancelled&&enabled()&&a.hasWindowFocus())advance();
+    }
+    return true;
+   }
    if(k==0&&enabled()&&frame!=null&&SystemClock.uptimeMillis()-stamp<550){
     int[] loc=new int[2];s.getLocationInWindow(loc);float w=s.getWidth(),h=s.getHeight();
     float X=(u-loc[0])*620/w,Y=(v-loc[1])*284/h;
-    if(X>60&&X<330&&Y>25&&Y<209&&dialogue()){
-     x=u;y=v;lastX=loc[0]+w*0.39f;lastY=loc[1]+h*0.82f;held=true;drag=false;return true;
+    if(X>60&&X<330&&Y>25&&Y<209&&dialogue()&&moveCursor(u,v)){
+     ox=u;oy=v;tracking=true;cancelled=false;return true;
     }
     if(X>375&&X<515&&Y>108&&Y<190&&Color.red(c(382,115))>150&&Color.green(c(382,115))<130&&
       ((Math.abs(X-385)<12||Math.abs(X-503)<12)&&(Math.abs(Y-125)<17||Math.abs(Y-172)<17)||Math.abs(X-444)<12&&Math.abs(Y-125)<17)){
@@ -106,13 +198,10 @@ public class BootActivity extends Activity implements Application.ActivityLifecy
     if(k==1||k==3){if(held){send(2,u,v);send(k,u,v);}else send(3,x,y);drag=held=false;}
     return true;
    }
-   if(held){
-    if(k==1||k==3){held=false;if(k==1&&Math.hypot(x-u,y-v)<a.getResources().getDisplayMetrics().density*16){send(0,lastX,lastY);ui.postDelayed(()->send(1,lastX,lastY),80);}}
-    return true;
-   }
    return cb.dispatchTouchEvent(e);
   }
   public Object invoke(Object proxy,Method m,Object[] args)throws Throwable{
+   if(m.getName().equals("onWindowFocusChanged")&&Boolean.FALSE.equals(args[0])){tracking=false;releaseKey();}
    if(m.getName().equals("dispatchTouchEvent"))return touch((MotionEvent)args[0]);
    try{return m.invoke(cb,args);}catch(InvocationTargetException e){throw e.getCause();}
   }
