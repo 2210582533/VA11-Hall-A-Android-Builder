@@ -172,15 +172,55 @@ public class BootActivity extends Activity implements Application.ActivityLifecy
    try{cb.dispatchTouchEvent(e);}finally{e.recycle();}
   }
   void begin(){if(!drag||held)return;held=true;send(0,x,y);}
+  // A toggle reads the previous step's hover target. Move first, then
+  // deliver one click after the finger lifts and the cursor has settled.
+  boolean barGesture,barCancelled,barDown;
+  float barX,barY;
+  long hoverTime;
+  final Runnable barRelease=this::releaseBar;
+  final Runnable barPress=this::pressBar;
+  void releaseBar(){
+   ui.removeCallbacks(barRelease);
+   if(barDown){barDown=false;send(MotionEvent.ACTION_UP,barX,barY);}
+  }
+  void pressBar(){
+   if(!a.hasWindowFocus()||!enabled())return;
+   barDown=true;
+   send(MotionEvent.ACTION_DOWN,barX,barY);
+   ui.postDelayed(barRelease,72);
+  }
+  void cancelBar(){
+   ui.removeCallbacks(barPress);
+   releaseBar();
+   barGesture=false;
+  }
+  boolean barButton(float X,float Y){
+   boolean toggle=X>=335&&X<372&&Y>=95&&Y<190;
+   boolean action=Y>=192&&Y<213&&((X>=375&&X<431)||(X>=494&&X<550));
+   if(!toggle&&!action)return false;
+   // The orange reset button remains visible even during blending.
+   int rgb=c(396,201);
+   return Color.red(rgb)>155&&Color.green(rgb)>75&&Color.blue(rgb)<115;
+  }
   boolean touch(MotionEvent e){
    int k=e.getActionMasked();float u=e.getX(),v=e.getY();
    if(k==0){
+    cancelBar();
     int[] pos=new int[2];options.getLocationInWindow(pos);
     optionGesture=u>=pos[0]&&u<pos[0]+options.getWidth()&&v>=pos[1]&&v<pos[1]+options.getHeight();
    }
    if(optionGesture){
     if(k==1||k==3)optionGesture=false;
     return cb.dispatchTouchEvent(e);
+   }
+   if(barGesture){
+    if(e.getPointerCount()>1||Math.hypot(u-barX,v-barY)>16*a.getResources().getDisplayMetrics().density)barCancelled=true;
+    if(k==MotionEvent.ACTION_CANCEL)cancelBar();
+    else if(k==MotionEvent.ACTION_UP){
+     barGesture=false;
+     if(!barCancelled)ui.postAtTime(barPress,hoverTime+85);
+    }
+    return true;
    }
    if(k==0)tracking=false;
    if(tracking){
@@ -195,6 +235,11 @@ public class BootActivity extends Activity implements Application.ActivityLifecy
    if(k==0&&enabled()&&frame!=null&&SystemClock.uptimeMillis()-stamp<550){
     int[] loc=new int[2];s.getLocationInWindow(loc);float w=s.getWidth(),h=s.getHeight();
     float X=(u-loc[0])*620/w,Y=(v-loc[1])*284/h;
+    if(barButton(X,Y)&&moveCursor(u,v)){
+     barGesture=true;barCancelled=false;barX=u;barY=v;
+     hoverTime=SystemClock.uptimeMillis();
+     return true;
+    }
     if(X>60&&X<330&&Y>25&&Y<209&&dialogue()&&moveCursor(u,v)){
      ox=u;oy=v;tracking=true;cancelled=false;return true;
     }
@@ -214,7 +259,7 @@ public class BootActivity extends Activity implements Application.ActivityLifecy
    return cb.dispatchTouchEvent(e);
   }
   public Object invoke(Object proxy,Method m,Object[] args)throws Throwable{
-   if(m.getName().equals("onWindowFocusChanged")&&Boolean.FALSE.equals(args[0])){tracking=false;releaseKey();}
+   if(m.getName().equals("onWindowFocusChanged")&&Boolean.FALSE.equals(args[0])){tracking=false;releaseKey();cancelBar();}
    if(m.getName().equals("dispatchTouchEvent"))return touch((MotionEvent)args[0]);
    try{return m.invoke(cb,args);}catch(InvocationTargetException e){throw e.getCause();}
   }
