@@ -14,8 +14,13 @@ public class BootActivity extends Activity implements Application.ActivityLifecy
  static boolean registered;
  public void onCreate(Bundle b){
   super.onCreate(b);
+  CrashReports.install(this);
   if(!registered){registered=true;getApplication().registerActivityLifecycleCallbacks(this);}
   TextView t=new TextView(this);t.setGravity(Gravity.CENTER);t.setText("VA-11 HALL-A\n正在准备本地资源…");setContentView(t);
+  CrashReports.check(this,()->prepare(t));
+ }
+ void prepare(TextView t){
+  CrashReports.note("加载本地资源");
   new Thread(()->{
    try{
     File dir=new File(getFilesDir(),"bundle");
@@ -39,11 +44,14 @@ public class BootActivity extends Activity implements Application.ActivityLifecy
      .putExtra("porthub_saves_path",new File(getFilesDir(),"Saves").getAbsolutePath())
      .putExtra("porthub_layout","[{\"type\":\"Menu\",\"positionX\":0.96,\"positionY\":0.065,\"scale\":0.10},{\"type\":\"FastForward\",\"positionX\":0.9,\"positionY\":0.065,\"scale\":0.10,\"speed\":2.0,\"toggle\":true}]");
     runOnUiThread(()->{if(!isDestroyed()){startActivity(i);finish();}});
-   }catch(Exception e){runOnUiThread(()->t.setText(e.toString()));}
+   }catch(Exception e){CrashReports.failure(this,e);runOnUiThread(()->{
+    t.setText("资源加载失败，点击查看报告\n"+e);t.setOnClickListener(v->CrashReports.history(this));
+   });}
   }).start();
  }
  public void onActivityResumed(Activity a){
   if(!a.getClass().getName().equals(base+"GameActivity"))return;
+  CrashReports.note("进入游戏");
   Window w=a.getWindow();Window.Callback original=w.getCallback();
   if(Proxy.isProxyClass(original.getClass()))return;
   Touch h=new Touch(a,original);
@@ -69,7 +77,10 @@ public class BootActivity extends Activity implements Application.ActivityLifecy
    return insets;
   });
   opt.requestApplyInsets();
-  opt.setOnClickListener(v->new AlertDialog.Builder(a).setTitle("操作模式").setSingleChoiceItems(new String[]{"触屏优化 · 人物区推进 / 直接拖动","原版 · 保留原始点击与拖动"},h.enabled()?0:1,(dialog,k)->{h.p.edit().putBoolean("optimized",k==0).apply();dialog.dismiss();}).setNegativeButton("返回",null).show());
+  opt.setOnClickListener(v->new AlertDialog.Builder(a).setTitle("操作模式")
+   .setSingleChoiceItems(new String[]{"触屏优化 · 人物区推进 / 直接拖动","原版 · 保留原始点击与拖动"},h.enabled()?0:1,
+    (dialog,k)->{h.p.edit().putBoolean("optimized",k==0).apply();CrashReports.note("切换至"+(k==0?"触屏优化":"原版"));dialog.dismiss();})
+   .setNeutralButton("崩溃日志",(dialog,k)->CrashReports.history(a)).setNegativeButton("返回",null).show());
  }
  public void onActivityCreated(Activity a,Bundle b){}
  public void onActivityStarted(Activity a){}
@@ -134,6 +145,7 @@ public class BootActivity extends Activity implements Application.ActivityLifecy
    pressed=false;
   }
   void advance(){
+   CrashReports.note("人物区推进");
    releaseKey();
    try{offer.invoke(queue,down);pressed=true;ui.postDelayed(release,65);}
    catch(Exception ex){android.util.Log.e("VAInput","Space failed",ex);}
@@ -188,6 +200,7 @@ public class BootActivity extends Activity implements Application.ActivityLifecy
     }
     if(X>375&&X<515&&Y>108&&Y<190&&Color.red(c(382,115))>150&&Color.green(c(382,115))<130&&
       ((Math.abs(X-385)<12||Math.abs(X-503)<12)&&(Math.abs(Y-125)<17||Math.abs(Y-172)<17)||Math.abs(X-444)<12&&Math.abs(Y-125)<17)){
+     CrashReports.note("开始拖动原料");
      drag=true;held=false;x=u;y=v;lastX=u;lastY=v;
      send(0,x,y);ui.postDelayed(()->{if(drag&&!held)send(1,x,y);},50);
      ui.postDelayed(this::begin,105);return true;

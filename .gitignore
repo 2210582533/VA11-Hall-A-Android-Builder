@@ -1,6 +1,7 @@
 /*
 !/.gitignore
 !/BootActivity.java
+!/CrashReports.java
 !/pack.py
 !/LICENSE
 !/AGENTS.md

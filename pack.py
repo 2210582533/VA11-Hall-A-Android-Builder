@@ -11,7 +11,7 @@ def run(*args):sp.run(list(map(str,args)),check=True)
 assert hashlib.sha256(P('runner.apk').read_bytes()).hexdigest()=='4218528405f70f4aa59a7d577cd2cb4862e526ca555da3207f4a350bdd4f2d6e'
 assert (g/'data.win').is_file()
 P('build').mkdir(exist_ok=True)
-run(jdk/'bin/javac.exe','-encoding','UTF-8','--release','8','-cp',lib,'-d','build','BootActivity.java')
+run(jdk/'bin/javac.exe','-encoding','UTF-8','--release','8','-cp',lib,'-d','build','BootActivity.java','CrashReports.java')
 run(b/'d8.bat','--lib',lib,'--min-api','26','--output','build',*P('build').rglob('*.class'))
 def manifest(v):
  def enc(x):return x.encode('utf-16le')
